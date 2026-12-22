@@ -6,11 +6,12 @@
 //! exact Shapley value by enumeration — identically over all orderings for
 //! `n ≤ 6`, by Monte Carlo for `n = 8`.
 
-use tru::focusing::epoch::D_SAMPLE;
 use tru::focusing::epoch::coalition::WEIGHT_BITS;
 use tru::focusing::epoch::fixed::div_round_i;
 use tru::focusing::epoch::integrated::integrated_gradient;
-use tru::focusing::epoch::{Axon, Change, EpochParams, Game, canonical, ordering, phi, probes};
+use tru::focusing::epoch::{
+    Axon, Change, D_SAMPLE, D_TICKET, EpochParams, Game, Sample, canonical, ordering, phi, probes,
+};
 
 const ONE: f64 = (1u64 << 60) as f64;
 
@@ -550,6 +551,59 @@ fn probe_is_the_engine_s_finite_difference_at_the_drawn_node() {
     let t = game.ticket(&[1; 32], &[2; 32], 5, 0, 3);
     assert!(t.covered.is_empty() && t.probes.len() == 3 && t.width() == 3);
     assert_eq!(t.probes[0].value, game.probe(draws[0].0, draws[0].1).value);
+
+    // the other degenerate end: an axonless boundary has nothing to probe, so
+    // the ticket is its `W' = min(N, W − 1)` marginals alone and is narrower
+    // than the `W` asked for. Its preimage says so — the width prefix is the
+    // entry count it carries — and under its own tag it is not the commitment
+    // of a sample of the same entries.
+    let two = vec![
+        Change {
+            from: pid(1),
+            to: pid(2),
+            delta: 3_000_000,
+        },
+        Change {
+            from: pid(2),
+            to: pid(3),
+            delta: 5_000_000,
+        },
+    ];
+    let bare = Game::new(&[], &two, &p).unwrap();
+    assert!(probes(&[1; 32], &[2; 32], 5, 2, 0).is_empty());
+    let t = bare.ticket(&[1; 32], &[2; 32], 5, 1, 4);
+    assert!(t.probes.is_empty(), "no axon at the boundary, no probe");
+    assert_eq!(t.covered, vec![0, 1]);
+    assert_eq!(t.width(), 2, "narrower than the W = 4 asked for");
+    assert_eq!(
+        t.marginals[0] + t.marginals[1],
+        bare.value(&[0, 1]),
+        "a full window still telescopes to v(N)"
+    );
+    let pre = t.preimage();
+    assert_eq!(pre.len(), D_TICKET.len() + 12 + 16 * 2);
+    assert_eq!(&pre[..D_TICKET.len()], D_TICKET);
+    assert_eq!(
+        u32::from_le_bytes(
+            pre[D_TICKET.len() + 8..D_TICKET.len() + 12]
+                .try_into()
+                .unwrap()
+        ),
+        t.width() as u32,
+        "the width prefix is the entry count the ticket carries"
+    );
+    // the same entries as a full sample of two players: a different commitment
+    let same = Sample {
+        nonce: t.nonce,
+        order: t.order.clone(),
+        marginals: t.marginals.clone(),
+        total: bare.value(&[0, 1]),
+    };
+    assert_ne!(
+        same.preimage(),
+        pre,
+        "a ticket and a sample of the same entries must not commit alike"
+    );
 }
 
 #[test]
@@ -620,13 +674,45 @@ fn ticket_is_bit_identical_across_runs_and_thread_counts() {
     assert_eq!(one, four);
     assert_eq!(one.covered.len(), 7);
     assert_eq!(one.probes.len(), 1);
-    let digest = cyber_hemera::hash(&one.preimage());
-    eprintln!("ticket digest {}", digest.to_hex());
-    assert_eq!(one.preimage().len(), D_SAMPLE.len() + 4 + 16 * 8);
-    // hemera 0.3.1's digest; moves with feat/hemera-0.4 (re-blessed then)
+    // What the digest commits to, pinned in two halves. First the eight
+    // entries the engine produced — the seven window marginals, then the
+    // probe — under the body the §7 (tru#45) draft layout hashed,
+    // `D_SAMPLE ‖ w ‖ entries`: that digest is the one blessed on arm64 and
+    // on x86-64 (audit/coalition-marginal-2026-11-04.md §2, §4), so it pins
+    // the engine's numbers and hemera's output both. hemera 0.3.1's; moves
+    // with feat/hemera-0.4 (re-blessed then).
+    let entries: Vec<i128> = one
+        .marginals
+        .iter()
+        .copied()
+        .chain(one.probes.iter().map(|p| p.value))
+        .collect();
+    assert_eq!(entries.len(), 8);
+    let body = |tag: &[u8], head: Vec<u8>| {
+        let mut v = tag.to_vec();
+        v.extend_from_slice(&head);
+        v.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for m in &entries {
+            v.extend_from_slice(&m.to_le_bytes());
+        }
+        v
+    };
     assert_eq!(
-        hex(digest.as_bytes()),
+        hex(cyber_hemera::hash(&body(D_SAMPLE, vec![])).as_bytes()),
         "331ed36850cd2a82d26fa783e6db8417ebd0f6d4bdfaf47dce801c14f32e9730",
-        "the ticket's digest moved: a consensus change"
+        "the ticket's entries moved: a consensus change"
+    );
+    // Then the ticket's own preimage over those entries: its tag and the
+    // window's rank before the width. The two assertions together pin the
+    // ticket's digest, which moves off `331ed368…9730` with this layout and
+    // is re-blessed with the next run of the audit.
+    assert_eq!(
+        one.preimage(),
+        body(D_TICKET, (one.rank as u64).to_le_bytes().to_vec())
+    );
+    assert_eq!(one.preimage().len(), D_TICKET.len() + 12 + 16 * 8);
+    eprintln!(
+        "ticket digest {}",
+        cyber_hemera::hash(&one.preimage()).to_hex()
     );
 }

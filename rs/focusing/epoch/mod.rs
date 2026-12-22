@@ -14,10 +14,11 @@
 //! - [`net_axons`]: the chain's §4.2 net weight from genesis weight and
 //!   valence-signed positions (a reference for the chain's own code and the
 //!   tests);
-//! - [`coalition`]: the marginal `Δφ⁺(ℓ | S)` of one change against a
-//!   coalition and a ticket's Shapley sample `m(n)` along the beacon-drawn
-//!   ordering `π(n)` (rewards.md §7) — the settlement-mining entry point, on
-//!   the same solves.
+//! - [`coalition`]: the signed marginal `m(ℓ | S) = ΔJ` of one change against
+//!   a coalition — not the clipped `Δφ⁺ = [ΔJ]₊` of rewards.md §2, which is
+//!   the mint's step — and a ticket's Shapley sample `m(n)` along the
+//!   beacon-drawn ordering `π(n)` (rewards.md §7 (tru#45)) — the
+//!   settlement-mining entry point, on the same solves.
 //!
 //! Consensus properties:
 //!
@@ -50,7 +51,7 @@ pub mod integrated;
 pub mod kernel;
 
 pub use coalition::{
-    Change, D_ORDER, D_PROBE, D_SAMPLE, Game, Probe, Sample, Ticket, ordering, probes,
+    Change, D_ORDER, D_PROBE, D_SAMPLE, D_TICKET, Game, Probe, Sample, Ticket, ordering, probes,
 };
 pub use graph::{Axon, AxonKey, EpochGraph, Ground, canonical};
 pub use integrated::{

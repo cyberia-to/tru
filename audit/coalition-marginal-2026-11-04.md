@@ -37,7 +37,7 @@ solves the base value once. Then:
 | `ticket(beacon, cluster, nonce, r, W)` | rewards.md §7 step 2 (tru#45): the marginals of `W' = min(N, W−1)` cyclic ranks of `π(n)` from the drawn rank `r` (prefix reuse, `v(∅)` free on the wrap), then `W − W'` gradient probes | at most `W + 1` solves, for any `N` |
 | `probes(beacon, cluster, nonce, count, \|A_{E−1}\|)` | the draws `(a_i, t_i)`: `u64 mod \|A_{E−1}\|` and `u32` from the hemera XOF of `D_PROBE ‖ beacon ‖ cluster ‖ nonce` | one hash |
 | `probe(a, t)` | `J_U(φ*(A_{E−1} + u·e_a)) − J_U(φ*_{E−1})`, `u = max(1, ⌊A_a·t/2^32⌋)` — the one-axon form of the path nodes of epoch.md §4 | one solve |
-| `Ticket::preimage()` | §7 step 3: `D_SAMPLE ‖ W ‖ m_{c_1} … m_{c_{W'}}` (covered players ascending) `‖` probes in draw order | — |
+| `Ticket::preimage()` | §7 step 3, with a distinct tag and the window's rank bound: `D_TICKET ‖ r: u64 ‖ W: u32 ‖ m_{c_1} … m_{c_{W'}}` (covered players ascending) `‖` probes in draw order | — |
 
 `φ*` is `epoch::solve` on `EpochGraph::build_with(A_S, ground)` — the same
 function, the same bits, as `epoch::phi` of that axon list; `J_U` is the
@@ -64,10 +64,10 @@ the tags to it; the values here are proposed in the style of `D_PHI`).
 | `beacon_samples_converge_to_shapley_for_eight_players` | 800 beacon-drawn samples, 8 players, against exact Shapley (256 coalitions) | `Σ\|mean − Shapley\| / Σ\|Shapley\| = 8.2 × 10⁻⁴`; bound 10⁻² |
 | `window_covers_each_player_with_probability_w_over_n` | 3,000 tickets, N = 10, W = 4: each player covered ≈ 900 times (bound 765–1,035), the window cyclic, 4 entries each | — |
 | `full_window_ticket_is_the_sample_and_sums_to_v_n` | W − 1 ≥ N: the window is the whole ordering (= `sample`) and sums to `v(N)` at every rank; the rest are probes | equal as integers |
-| `probe_is_the_engine_s_finite_difference_at_the_drawn_node` | the probe equals `J_U(A_{E−1} + u·e_a) − J_U(A_{E−1})` exactly and its four-node attribution to the quadrature's error; `u ≥ 1`; an empty epoch's ticket is all probes | attribution error 1.2 × 10⁻⁸ … 1.6 × 10⁻⁶ (bound 10⁻⁴) |
+| `probe_is_the_engine_s_finite_difference_at_the_drawn_node` | the probe equals `J_U(A_{E−1} + u·e_a) − J_U(A_{E−1})` exactly and its four-node attribution to the quadrature's error; `u ≥ 1`; an empty epoch's ticket is all probes, and an axonless boundary's is all marginals — narrower than the `W` asked for, which its width prefix states, and not a sample's commitment | attribution error 1.2 × 10⁻⁸ … 1.6 × 10⁻⁶ (bound 10⁻⁴) |
 | `probes_change_with_the_nonce_and_the_seed` | a different nonce (template digest), beacon or cluster draws different probes | — |
 | `window_mean_per_player_equals_shapley_by_enumeration_for_n_above_the_width` | N = 5, W = 3: over every ordering and rank each player's covered marginals average to `shapley()` exactly; the ticket's window equals `sample_along`'s | equal as integers |
-| `ticket_is_bit_identical_across_runs_and_thread_counts` | two runs, 1 and 4 threads, 9 players, W = 8 (7 marginals + 1 probe); preimage 154 bytes; digest pinned | `331ed368…9730` on galapot and build-a |
+| `ticket_is_bit_identical_across_runs_and_thread_counts` | two runs, 1 and 4 threads, 9 players, W = 8 (7 marginals + 1 probe); preimage 162 bytes; the eight entries pinned by the digest of the body the measured layout hashed (`D_SAMPLE ‖ W ‖ entries`), and the preimage asserted to be those entries under `D_TICKET ‖ r ‖ W` | `331ed368…9730` on galapot and build-a (the entries' digest) |
 | `coalition_axons_sum_deltas_and_clip_at_zero` | `A_S`: deltas sum per axon, clip at 0, a repeated index counts once, `v(∅) = 0` | — |
 
 The first row is the one-link identity the unit asked for: the game's
@@ -191,7 +191,12 @@ move with it, and the pins are re-blessed from the new run.
 - the same digest for the pussy game, 64 and 256 players, on both machines,
   at 1, 12 and 32 solve threads and under 1–96 workers;
 - the same ticket digest for the 9-player test game (`331ed368…9730`, pinned)
-  and for the pussy game at `W = 64` (`90a90b92…ae5f`) on both machines;
+  and for the pussy game at `W = 64` (`90a90b92…ae5f`) on both machines; both
+  were measured on the preimage as `D_SAMPLE ‖ W ‖ entries`, the §7 (tru#45)
+  draft layout. the ticket now commits under `D_TICKET` with the rank bound,
+  so the ticket digests move: the test pins the eight entries by the digest
+  above (the same body, cross-blessed) and asserts the new layout over them,
+  and the pussy digest is re-blessed on the next run of the bench;
 - `ordering` is a pure function of `(beacon, cluster, nonce, n)`; the sample
   of a nonce is a pure function of the game and that ordering.
 
@@ -211,9 +216,16 @@ move with it, and the pins are re-blessed from the new run.
    a tag or the cluster; replace with `epoch::ordering(beacon, cluster,
    nonce, n)` (`D_ORDER`, chain-economy §7.3);
 3. `tickets::commit_marginals` hashes `Fx` words under `foculus-marginal-v0`;
-   replace with `hemera(Sample::preimage())` (`D_SAMPLE`), so the win test
+   replace with `hemera(Sample::preimage())` (`D_SAMPLE`) for a full sample
+   and `hemera(Ticket::preimage())` (`D_TICKET`, the rank bound) for the
+   windowed form, so the win test
    `hemera(D_TICKET ‖ beacon ‖ cluster ‖ n ‖ miner ‖ commit)` binds the
-   engine's sample;
+   engine's sample and the one `commit` field says which of the two it is —
+   the two forms are the same bytes under one tag otherwise. foculus's own
+   win-test constant, written `D_TICKET` above, is the outer hash's separator
+   and a different tag from the engine's; one of the two is renamed when
+   chain-economy §7.3 takes the tag set (the owner's call, with `D_ORDER`,
+   `D_SAMPLE` and `D_PROBE`);
 4. `try_settlement_ticket` / `grind_settlement` take `(base, contribs, ctx,
    params)`; take a `&Game` instead, and grind nonces with `game.samples`
    (one solve thread per worker, §3.1);

@@ -53,7 +53,10 @@
 //! `min(N, W_TICKET − 1)` cyclic ranks of `π(n)` from a drawn rank `r`, then
 //! gradient [`probes`] at drawn
 //! `(axon, t)` pairs of the boundary graph — at most `W_TICKET + 1` solves
-//! whatever `N` is; [`Ticket::preimage`] is the header's commitment.
+//! whatever `N` is; [`Ticket::preimage`] is the header's commitment, under
+//! its own [`D_TICKET`] and with the window's rank bound, so that a ticket and
+//! a [`Sample`] of the same width are never the same digest in the one header
+//! field that carries both.
 //!
 //! The chain's attribution at genesis is the integrated gradient
 //! ([`super::path_gradient`]): the Aumann–Shapley limit of this game. For a
@@ -63,7 +66,7 @@
 
 pub mod ticket;
 
-pub use ticket::{D_PROBE, Probe, Ticket, probes};
+pub use ticket::{D_PROBE, D_TICKET, Probe, Ticket, probes};
 
 use cyber_hemera::Hasher;
 
@@ -83,8 +86,9 @@ pub const WEIGHT_BITS: u32 = 124;
 /// the tag is proposed here, in the style of `D_PHI`).
 pub const D_ORDER: &[u8] = b"soft3/chain/order/v1\0";
 
-/// Domain separator of a sample's commitment preimage
+/// Domain separator of a full sample's commitment preimage
 /// (`commit(m(n))`, rewards.md §7 (tru#45) step 3): [`Sample::preimage`].
+/// A windowed ticket commits under [`D_TICKET`] instead.
 pub const D_SAMPLE: &[u8] = b"soft3/chain/sample/v1\0";
 
 /// One player of the epoch's game: a signed weight change on one axon — a
@@ -129,6 +133,8 @@ impl Sample {
     /// The commitment preimage `D_SAMPLE ‖ k: u32 ‖ m[0]: i128 ‖ … ‖ m[k−1]`,
     /// little-endian, players in game order (the chain hashes it with its
     /// hemera; the ordering is implied by the nonce and need not be bound).
+    /// The tag is the full sample's: a ticket's window commits under
+    /// [`D_TICKET`] ([`Ticket::preimage`]).
     pub fn preimage(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(D_SAMPLE.len() + 4 + 16 * self.marginals.len());
         v.extend_from_slice(D_SAMPLE);

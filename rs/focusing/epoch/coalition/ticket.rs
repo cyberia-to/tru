@@ -7,7 +7,17 @@
 
 use cyber_hemera::Hasher;
 
-use super::{D_SAMPLE, Game, ordering};
+use super::{Game, ordering};
+
+/// Domain separator of a ticket's commitment preimage ([`Ticket::preimage`]),
+/// distinct from the full sample's [`D_SAMPLE`](super::D_SAMPLE): a ticket of
+/// `W_TICKET` entries and a sample of `W_TICKET` players are the same byte
+/// layout, and the chain carries both in the one `sample` field of the header
+/// (`audit/coalition-marginal-2026-11-04.md` §5 item 3), so the tag is what
+/// tells a verifier which obligation a digest commits to. Raised against the
+/// rewards.md §7 (tru#45) step 3 this quotes, which reuses `D_SAMPLE` and
+/// binds no rank; `specs/epoch.md` §8 records the departure.
+pub const D_TICKET: &[u8] = b"soft3/chain/ticket/v1\0";
 
 /// Domain separator of a ticket's gradient probes,
 /// `(a_i, t_i)` from the hemera XOF of `D_PROBE ‖ beacon ‖ cluster ‖ nonce`
@@ -69,7 +79,9 @@ pub struct Probe {
 /// step 2): the marginals of `W' = min(N, W_TICKET − 1)` cyclic ranks of
 /// `π(n)` from the drawn rank `r`, then `W_TICKET − W'` gradient probes.
 /// "Every ticket costs at most `W_TICKET + 1` solves — the same for an empty
-/// epoch, a game of three and a game of a thousand."
+/// epoch, a game of three and a game of a thousand." The entry count is
+/// `W_TICKET` save at an axonless boundary ([`Ticket::width`],
+/// [`Game::ticket`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ticket {
     pub nonce: u64,
@@ -87,20 +99,34 @@ pub struct Ticket {
 }
 
 impl Ticket {
-    /// `W_TICKET`, the entry count.
+    /// The entry count: the `W'` window marginals plus the probes. It is the
+    /// `W_TICKET` asked of [`Game::ticket`] except at an axonless boundary,
+    /// where there is nothing to probe (see [`Game::ticket`]).
     pub fn width(&self) -> usize {
         self.marginals.len() + self.probes.len()
     }
 
-    /// The commitment preimage of rewards.md §7 (tru#45) step 3: "`D_SAMPLE ‖
-    /// W_TICKET: u32 ‖ m_{c_1} ‖ ⋯ ‖ m_{c_{W'}} ‖ m^probe_1 ‖ ⋯` (i128 LE
-    /// each), the covered players `c_1 < ⋯ < c_{W'}` ascending by player
-    /// index, then the probes in draw order"; the chain hashes it and puts
-    /// the digest in the header's `sample` field.
+    /// The commitment preimage of rewards.md §7 (tru#45) step 3, with the
+    /// ticket's own tag and its rank bound: `D_TICKET ‖ r: u64 ‖ W_TICKET: u32
+    /// ‖ m_{c_1} ‖ ⋯ ‖ m_{c_{W'}} ‖ m^probe_1 ‖ ⋯` (little-endian, i128 per
+    /// entry), the covered players `c_1 < ⋯ < c_{W'}` ascending by player
+    /// index, then the probes in draw order; the chain hashes it and puts the
+    /// digest in the header's `sample` field.
+    ///
+    /// Two departures from the step 3 this quotes, both for the verifier that
+    /// reads that one field: [`D_TICKET`] rather than
+    /// [`D_SAMPLE`](super::D_SAMPLE), so a ticket is never the commitment of a
+    /// full [`Sample`](super::Sample) of the same width; and the window's rank
+    /// `r`, which the ordering does not carry — `(beacon, cluster, nonce, N)`
+    /// give `π(n)` and `(N, W_TICKET)` give `W' = min(N, W_TICKET − 1)`, but
+    /// which `W'` ranks of `π(n)` were taken is `r` alone. With `r` bound, the
+    /// covered players and the marginal/probe split both follow, so neither is
+    /// bound separately.
     pub fn preimage(&self) -> Vec<u8> {
         let w = self.width();
-        let mut v = Vec::with_capacity(D_SAMPLE.len() + 4 + 16 * w);
-        v.extend_from_slice(D_SAMPLE);
+        let mut v = Vec::with_capacity(D_TICKET.len() + 12 + 16 * w);
+        v.extend_from_slice(D_TICKET);
+        v.extend_from_slice(&(self.rank as u64).to_le_bytes());
         v.extend_from_slice(&(w as u32).to_le_bytes());
         for m in &self.marginals {
             v.extend_from_slice(&m.to_le_bytes());
@@ -141,6 +167,14 @@ impl Game {
     /// solve and the next marginal reuses it; `v(∅) = 0` is free on the
     /// wrap; a probe is one solve: at most `w + 1` solves in all. `w ≥ 1`;
     /// `r` is taken modulo `N` (0 when `N = 0`).
+    ///
+    /// The degenerate boundary. The probes are drawn over the present axons of
+    /// `A_{E−1}`, so an axonless boundary has nothing to probe ([`probes`]
+    /// returns none): the ticket is its `W'` marginals alone and
+    /// [`Ticket::width`] is `W' < w`. The width is bound into
+    /// [`Ticket::preimage`], so such a ticket commits to what it is and a
+    /// verifier that requires `W_TICKET` entries rejects it; the boundary of a
+    /// live chain carries axons, and this is not an error of the game.
     pub fn ticket(
         &self,
         beacon: &[u8; 32],
