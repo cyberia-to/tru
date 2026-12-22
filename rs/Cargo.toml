@@ -1,6 +1,6 @@
 [package]
 name = "cyber-tru"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "tru — convergence VM: focusing (φ*) and CT-0 model compilation"
 license-file = "LICENSE"

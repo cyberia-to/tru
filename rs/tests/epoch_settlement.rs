@@ -516,12 +516,18 @@ fn hex(b: &[u8]) -> String {
 fn phi_digest_preimage_matches_the_chain_vector() {
     // chain-economy §10: hemera(preimage) for n = 2, φ = [2^59, 2^59] is
     // 3351bfa40d6eaa24c8e2b8755d900dbcd3c3015730a5efcfdf9b6e14c7019a8a
-    // (cyber-hemera 0.4 at 7237a23; checked 2026-10-17). tru pins hemera 0.3,
-    // so the hash is the chain's; the preimage bytes are tru's.
+    // (cyber-hemera 0.4 at 7237a23; checked 2026-10-17). tru now pins hemera
+    // 0.4, the release the vector was taken from, so both the preimage bytes
+    // and the digest over them are tru's to assert.
+    let bytes = preimage(&[1 << 59, 1 << 59]);
     assert_eq!(
-        hex(&preimage(&[1 << 59, 1 << 59])),
+        hex(&bytes),
         "736f6674332f636861696e2f7068692f76310002000000\
          00000000000000080000000000000008"
+    );
+    assert_eq!(
+        hex(cyber_hemera::hash(&bytes).as_bytes()),
+        "3351bfa40d6eaa24c8e2b8755d900dbcd3c3015730a5efcfdf9b6e14c7019a8a"
     );
 }
 
